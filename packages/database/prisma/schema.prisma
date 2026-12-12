@@ -1,0 +1,566 @@
+// ShipConnect - B2B Courier & Logistics Marketplace
+// Complete PostgreSQL Schema with all 20 core domain tables
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  BUSINESS_CUSTOMER
+  COURIER_PARTNER
+  TRANSPORTER
+  SUPER_ADMIN
+}
+
+enum AccountStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  REJECTED
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum DeliveryType {
+  STANDARD
+  EXPRESS
+}
+
+enum ShipmentStatus {
+  BOOKING_CONFIRMED
+  PICKUP_SCHEDULED
+  PICKED_UP
+  IN_TRANSIT
+  ARRIVED_AT_HUB
+  OUT_FOR_DELIVERY
+  DELIVERED
+  DELIVERY_FAILED
+  RETURNED
+}
+
+enum VehicleCategory {
+  TATA_ACE
+  PICKUP_TRUCK
+  MINI_TRUCK
+  FT_14_TRUCK
+  FT_17_TRUCK
+  FT_20_TRUCK
+  CONTAINER_TRUCK
+}
+
+enum QuotationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum BookingType {
+  COURIER
+  TRANSPORT
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+// 1. users
+model User {
+  id              String        @id @default(cuid())
+  email           String        @unique
+  phone           String        @unique
+  passwordHash    String        @map("password_hash")
+  fullName        String        @map("full_name")
+  role            UserRole
+  status          AccountStatus @default(PENDING_VERIFICATION)
+  otpVerified     Boolean       @default(false) @map("otp_verified")
+  lastLoginAt     DateTime?     @map("last_login_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  businessProfile BusinessProfile?
+  courierPartner  CourierPartner?
+  transporter     Transporter?
+  addresses       Address[]
+  shipments       Shipment[]       @relation("CustomerShipments")
+  bookings        Booking[]        @relation("CustomerBookings")
+  payments        Payment[]
+  invoices        Invoice[]
+  subscriptions   Subscription[]
+  supportTickets  SupportTicket[]
+  notifications   Notification[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+// 2. business_profiles
+model BusinessProfile {
+  id              String             @id @default(cuid())
+  userId          String             @unique @map("user_id")
+  companyName     String             @map("company_name")
+  gstNumber       String?            @map("gst_number")
+  panNumber       String?            @map("pan_number")
+  industry        String?
+  billingAddress  String             @map("billing_address")
+  city            String
+  state           String
+  pincode         String
+  kycStatus       VerificationStatus @default(PENDING) @map("kyc_status")
+  monthlyVolume   Int                @default(0) @map("monthly_volume")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyName])
+  @@map("business_profiles")
+}
+
+// 3. courier_partners
+model CourierPartner {
+  id                 String             @id @default(cuid())
+  userId             String             @unique @map("user_id")
+  companyName        String             @map("company_name")
+  gstNumber          String?            @map("gst_number")
+  licenseNumber      String?            @map("license_number")
+  serviceLocations   String[]           @map("service_locations")
+  verificationStatus VerificationStatus @default(PENDING) @map("verification_status")
+  rating             Decimal            @default(4.5) @db.Decimal(3, 2)
+  slaScore           Decimal            @default(96.0) @db.Decimal(5, 2) @map("sla_score")
+  trackingApiDriver  String?            @map("tracking_api_driver")
+  documentS3Key      String?            @map("document_s3_key")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courierRates CourierRate[]
+  shipments    Shipment[]
+  bookings     Booking[]
+  commissions  Commission[]
+
+  @@index([verificationStatus])
+  @@map("courier_partners")
+}
+
+// 4. transporters
+model Transporter {
+  id                 String             @id @default(cuid())
+  userId             String             @unique @map("user_id")
+  companyName        String             @map("company_name")
+  gstNumber          String?            @map("gst_number")
+  permitNumber       String?            @map("permit_number")
+  operatingRegions   String[]           @map("operating_regions")
+  verificationStatus VerificationStatus @default(PENDING) @map("verification_status")
+  rating             Decimal            @default(4.6) @db.Decimal(3, 2)
+  documentS3Key      String?            @map("document_s3_key")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  user       User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vehicles   Vehicle[]
+  drivers    Driver[]
+  quotations TransportQuotation[]
+  bookings   Booking[]
+  commissions Commission[]
+
+  @@index([verificationStatus])
+  @@map("transporters")
+}
+
+// 5. vehicles
+model Vehicle {
+  id                 String          @id @default(cuid())
+  transporterId      String          @map("transporter_id")
+  category           VehicleCategory
+  registrationNumber String          @unique @map("registration_number")
+  capacityKg         Int             @map("capacity_kg")
+  dimensions         String?
+  rcDocumentS3Key    String?         @map("rc_document_s3_key")
+  insuranceExpiry    DateTime?       @map("insurance_expiry")
+  isAvailable        Boolean         @default(true) @map("is_available")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+
+  transporter Transporter          @relation(fields: [transporterId], references: [id], onDelete: Cascade)
+  drivers     Driver[]
+  quotations  TransportQuotation[]
+
+  @@index([transporterId, category])
+  @@map("vehicles")
+}
+
+// 6. drivers
+model Driver {
+  id            String   @id @default(cuid())
+  transporterId String   @map("transporter_id")
+  vehicleId     String?  @map("vehicle_id")
+  fullName      String   @map("full_name")
+  phone         String
+  licenseNumber String   @unique @map("license_number")
+  isAvailable   Boolean  @default(true) @map("is_available")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  transporter Transporter          @relation(fields: [transporterId], references: [id], onDelete: Cascade)
+  vehicle     Vehicle?             @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  quotations  TransportQuotation[]
+
+  @@index([transporterId])
+  @@map("drivers")
+}
+
+// 7. addresses
+model Address {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  label        String
+  contactName  String   @map("contact_name")
+  contactPhone String   @map("contact_phone")
+  addressLine1 String   @map("address_line1")
+  addressLine2 String?  @map("address_line2")
+  city         String
+  state        String
+  pincode      String
+  latitude     Decimal? @db.Decimal(10, 7)
+  longitude    Decimal? @db.Decimal(10, 7)
+  isDefault    Boolean  @default(false) @map("is_default")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, pincode])
+  @@map("addresses")
+}
+
+// 8. shipments
+model Shipment {
+  id               String         @id @default(cuid())
+  trackingNumber   String         @unique @map("tracking_number")
+  customerId       String         @map("customer_id")
+  courierPartnerId String?        @map("courier_partner_id")
+  pickupAddress    String         @map("pickup_address")
+  deliveryAddress  String         @map("delivery_address")
+  senderName       String         @map("sender_name")
+  senderMobile     String         @map("sender_mobile")
+  receiverName     String         @map("receiver_name")
+  receiverMobile   String         @map("receiver_mobile")
+  packageType      String         @map("package_type")
+  weightKg         Decimal        @db.Decimal(10, 2) @map("weight_kg")
+  lengthCm         Decimal        @db.Decimal(10, 2) @map("length_cm")
+  widthCm          Decimal        @db.Decimal(10, 2) @map("width_cm")
+  heightCm         Decimal        @db.Decimal(10, 2) @map("height_cm")
+  deliveryType     DeliveryType   @default(STANDARD) @map("delivery_type")
+  pickupDate       DateTime       @map("pickup_date")
+  estimatedCost    Decimal        @db.Decimal(12, 2) @map("estimated_cost")
+  status           ShipmentStatus @default(BOOKING_CONFIRMED)
+  bulkBatchId      String?        @map("bulk_batch_id")
+  labelS3Key       String?        @map("label_s3_key")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  customer       User                    @relation("CustomerShipments", fields: [customerId], references: [id])
+  courierPartner CourierPartner?         @relation(fields: [courierPartnerId], references: [id])
+  items          ShipmentItem[]
+  trackingEvents ShipmentTrackingEvent[]
+  booking        Booking?
+
+  @@index([customerId, status])
+  @@index([courierPartnerId, status])
+  @@index([trackingNumber])
+  @@map("shipments")
+}
+
+// 9. shipment_items
+model ShipmentItem {
+  id          String   @id @default(cuid())
+  shipmentId  String   @map("shipment_id")
+  sku         String?
+  description String
+  quantity    Int      @default(1)
+  unitWeight  Decimal  @db.Decimal(10, 2) @map("unit_weight")
+  declaredVal Decimal  @db.Decimal(12, 2) @map("declared_val")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId])
+  @@map("shipment_items")
+}
+
+// 10. shipment_tracking_events
+model ShipmentTrackingEvent {
+  id         String         @id @default(cuid())
+  shipmentId String         @map("shipment_id")
+  status     ShipmentStatus
+  location   String
+  remarks    String?
+  source     String         @default("SYSTEM")
+  occurredAt DateTime       @default(now()) @map("occurred_at")
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId, occurredAt])
+  @@map("shipment_tracking_events")
+}
+
+// 11. courier_rates
+model CourierRate {
+  id               String       @id @default(cuid())
+  courierPartnerId String       @map("courier_partner_id")
+  zoneName         String       @map("zone_name")
+  originCity       String       @map("origin_city")
+  destinationCity  String       @map("destination_city")
+  deliveryType     DeliveryType @map("delivery_type")
+  baseRate         Decimal      @db.Decimal(10, 2) @map("base_rate")
+  perKgRate        Decimal      @db.Decimal(10, 2) @map("per_kg_rate")
+  minWeightKg      Decimal      @db.Decimal(8, 2) @map("min_weight_kg")
+  maxWeightKg      Decimal      @db.Decimal(8, 2) @map("max_weight_kg")
+  estimatedDays    Int          @map("estimated_days")
+  isActive         Boolean      @default(true) @map("is_active")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  courierPartner CourierPartner @relation(fields: [courierPartnerId], references: [id], onDelete: Cascade)
+
+  @@index([courierPartnerId, deliveryType, isActive])
+  @@map("courier_rates")
+}
+
+// 12. transport_quotations
+model TransportQuotation {
+  id             String          @id @default(cuid())
+  bookingId      String          @map("booking_id")
+  transporterId  String          @map("transporter_id")
+  vehicleId      String?         @map("vehicle_id")
+  driverId       String?         @map("driver_id")
+  quotedAmount   Decimal         @db.Decimal(12, 2) @map("quoted_amount")
+  estimatedHours Int             @map("estimated_hours")
+  notes          String?
+  status         QuotationStatus @default(PENDING)
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  booking     Booking     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  transporter Transporter @relation(fields: [transporterId], references: [id])
+  vehicle     Vehicle?    @relation(fields: [vehicleId], references: [id])
+  driver      Driver?     @relation(fields: [driverId], references: [id])
+
+  @@index([bookingId, status])
+  @@index([transporterId])
+  @@map("transport_quotations")
+}
+
+// 13. bookings
+model Booking {
+  id               String           @id @default(cuid())
+  bookingReference String           @unique @map("booking_reference")
+  customerId       String           @map("customer_id")
+  bookingType      BookingType      @map("booking_type")
+  shipmentId       String?          @unique @map("shipment_id")
+  courierPartnerId String?          @map("courier_partner_id")
+  transporterId    String?          @map("transporter_id")
+  vehicleCategory  VehicleCategory? @map("vehicle_category")
+  originCity       String?          @map("origin_city")
+  destinationCity  String?          @map("destination_city")
+  loadDescription  String?          @map("load_description")
+  loadWeightKg     Decimal?         @db.Decimal(10, 2) @map("load_weight_kg")
+  scheduledDate    DateTime         @map("scheduled_date")
+  totalAmount      Decimal          @db.Decimal(12, 2) @map("total_amount")
+  status           BookingStatus    @default(PENDING)
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  customer       User                 @relation("CustomerBookings", fields: [customerId], references: [id])
+  shipment       Shipment?            @relation(fields: [shipmentId], references: [id])
+  courierPartner CourierPartner?      @relation(fields: [courierPartnerId], references: [id])
+  transporter    Transporter?         @relation(fields: [transporterId], references: [id])
+  quotations     TransportQuotation[]
+  payments       Payment[]
+  invoices       Invoice[]
+  commissions    Commission[]
+
+  @@index([customerId, bookingType, status])
+  @@map("bookings")
+}
+
+// 14. payments
+model Payment {
+  id                String        @id @default(cuid())
+  userId            String        @map("user_id")
+  bookingId         String?       @map("booking_id")
+  subscriptionId    String?       @map("subscription_id")
+  razorpayOrderId   String?       @unique @map("razorpay_order_id")
+  razorpayPaymentId String?       @unique @map("razorpay_payment_id")
+  amount            Decimal       @db.Decimal(12, 2)
+  currency          String        @default("INR")
+  method            String        @default("RAZORPAY")
+  status            PaymentStatus @default(PENDING)
+  refundedAmount    Decimal       @default(0) @db.Decimal(12, 2) @map("refunded_amount")
+  paidAt            DateTime?     @map("paid_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id])
+  booking      Booking?      @relation(fields: [bookingId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  invoice      Invoice?
+
+  @@index([userId, status])
+  @@map("payments")
+}
+
+// 15. invoices
+model Invoice {
+  id            String   @id @default(cuid())
+  invoiceNumber String   @unique @map("invoice_number")
+  userId        String   @map("user_id")
+  bookingId     String?  @map("booking_id")
+  paymentId     String?  @unique @map("payment_id")
+  subtotal      Decimal  @db.Decimal(12, 2)
+  gstRate       Decimal  @default(18.0) @db.Decimal(5, 2) @map("gst_rate")
+  gstAmount     Decimal  @db.Decimal(12, 2) @map("gst_amount")
+  totalAmount   Decimal  @db.Decimal(12, 2) @map("total_amount")
+  customerGstin String?  @map("customer_gstin")
+  pdfS3Key      String?  @map("pdf_s3_key")
+  issuedAt      DateTime @default(now()) @map("issued_at")
+
+  user    User     @relation(fields: [userId], references: [id])
+  booking Booking? @relation(fields: [bookingId], references: [id])
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([userId, issuedAt])
+  @@map("invoices")
+}
+
+// 16. subscription_plans
+model SubscriptionPlan {
+  id               String   @id @default(cuid())
+  code             String   @unique // BASIC, PROFESSIONAL, ENTERPRISE
+  name             String
+  monthlyPrice     Decimal  @db.Decimal(10, 2) @map("monthly_price")
+  shipmentLimit    Int?     @map("shipment_limit") // null = custom/unlimited
+  features         String[]
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  subscriptions Subscription[]
+
+  @@map("subscription_plans")
+}
+
+// 17. subscriptions
+model Subscription {
+  id                 String             @id @default(cuid())
+  userId             String             @map("user_id")
+  planId             String             @map("plan_id")
+  status             SubscriptionStatus @default(ACTIVE)
+  shipmentsUsed      Int                @default(0) @map("shipments_used")
+  currentPeriodStart DateTime           @map("current_period_start")
+  currentPeriodEnd   DateTime           @map("current_period_end")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  user     User             @relation(fields: [userId], references: [id])
+  plan     SubscriptionPlan @relation(fields: [planId], references: [id])
+  payments Payment[]
+
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+// 18. commissions
+model Commission {
+  id               String          @id @default(cuid())
+  bookingId        String          @map("booking_id")
+  courierPartnerId String?         @map("courier_partner_id")
+  transporterId    String?         @map("transporter_id")
+  grossAmount      Decimal         @db.Decimal(12, 2) @map("gross_amount")
+  commissionRate   Decimal         @db.Decimal(5, 2) @map("commission_rate")
+  commissionAmount Decimal         @db.Decimal(12, 2) @map("commission_amount")
+  netPayout        Decimal         @db.Decimal(12, 2) @map("net_payout")
+  settled          Boolean         @default(false)
+  settledAt        DateTime?       @map("settled_at")
+  createdAt        DateTime        @default(now()) @map("created_at")
+
+  booking        Booking         @relation(fields: [bookingId], references: [id])
+  courierPartner CourierPartner? @relation(fields: [courierPartnerId], references: [id])
+  transporter    Transporter?    @relation(fields: [transporterId], references: [id])
+
+  @@index([settled, createdAt])
+  @@map("commissions")
+}
+
+// 19. support_tickets
+model SupportTicket {
+  id          String       @id @default(cuid())
+  ticketCode  String       @unique @map("ticket_code")
+  userId      String       @map("user_id")
+  subject     String
+  category    String
+  description String
+  priority    String       @default("MEDIUM")
+  status      TicketStatus @default(OPEN)
+  resolution  String?
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
+  @@map("support_tickets")
+}
+
+// 20. notifications
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  title     String
+  body      String
+  channel   String   @default("IN_APP") // IN_APP, FCM, EMAIL
+  isRead    Boolean  @default(false) @map("is_read")
+  metaJson  Json?    @map("meta_json")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
